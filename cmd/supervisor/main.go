@@ -2,7 +2,7 @@
 // Brief:   CLI entry point: subcommand dispatch for the supervisor binary.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.1
 
 package main
 
@@ -31,6 +31,7 @@ Control tasks (talk to the running supervisor's admin API):
   stop NAME                stop a task
   restart NAME             restart a task
   reload [-config PATH]    reload the config file now
+  check [-config PATH]     validate a config file and task paths, then exit
 
 Config file: supervisor.toml next to the exe by default (-config overrides).
 `
@@ -60,6 +61,8 @@ func main() {
 		cmdTask(os.Args[1], os.Args[2:])
 	case "reload":
 		cmdReload(os.Args[2:])
+	case "check":
+		cmdCheck(os.Args[2:])
 	case "help", "-h", "--help":
 		fmt.Printf(usage, version)
 	case "version":

@@ -23,7 +23,7 @@ longer is a single point of failure:
   optional exponential backoff, crash-loop detection with cooldown
 - Per-task rotating logs (`<name>.log`), supervisor log (`supervisor.log`)
 - Admin API on loopback (JSON) shared by the CLI; bearer-token optional
-- CLI: `status`, `start`, `stop`, `restart`, `reload`
+- CLI: `status`, `start`, `stop`, `restart`, `reload`, `check`
 - Console mode (`console`) for development and testing
 
 ## Build
@@ -41,6 +41,7 @@ go build -o bin\supervisor.exe .\cmd\supervisor
 :: elevated shell
 cd C:\_Source\_Supervisor
 copy supervisor.example.toml bin\supervisor.toml   :: then edit
+bin\supervisor.exe check                            :: validate config + paths
 bin\supervisor.exe install -config bin\supervisor.toml
 ```
 

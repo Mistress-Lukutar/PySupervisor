@@ -30,6 +30,11 @@ Smoke test (console mode, no service):
 `testdata/smoke.toml`: `crasher` shows backoff → cooldown, `healthy` stays running;
 logs in `testdata/smoke_logs/`. Kill the console with `taskkill //F //IM supervisor.exe`.
 
+Validate a config without starting anything: `./bin/supervisor.exe check -config <path>`
+(TOML parse + defaults + task path existence; exit code 1 on problems).
+Note: the running service locks `bin/supervisor.exe` — build to another name to
+iterate while the service is up, and swap the binary at a service restart.
+
 ## Layout & dependency direction
 
 - `cmd/supervisor` — CLI dispatch, service/console commands, API client.
