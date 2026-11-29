@@ -1,0 +1,16 @@
+# Local agent workspace
+.agents/
+
+# Build artifacts
+bin/
+*.exe
+
+# Runtime artifacts (per-machine, never committed)
+logs/
+smoke_logs/
+supervisor.toml
+*.log
+
+# Go
+*.test
+*.out

@@ -1,0 +1,162 @@
+// File:    runner_test.go
+// Brief:   Integration test: runner restarts crashes and hits cooldown.
+// Author:  Mistress-Lukutar
+// Date:    2026-11-30
+// Version: v0.1.0
+
+package core
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"pysupervisor/internal/config"
+	"pysupervisor/internal/logw"
+)
+
+// dumpLogOnFailure prints the task log when the test fails, which makes
+// restart-sequencing failures diagnosable from the test output.
+func dumpLogOnFailure(t *testing.T, rlog *logw.Rotator, path string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		_ = rlog.Close()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Logf("task log unreadable: %v", err)
+			return
+		}
+		t.Logf("task log:\n%s", data)
+	})
+}
+
+// TestRunnerCrashLoopCooldown launches a real bat that exits instantly and
+// verifies the state machine: running -> backoff restarts -> cooldown.
+func TestRunnerCrashLoopCooldown(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("integration test requires Windows")
+	}
+	crasher, err := filepath.Abs(filepath.Join("..", "..", "testdata", "crasher.bat"))
+	if err != nil {
+		t.Fatalf("resolve crasher path: %v", err)
+	}
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "t.log")
+	rlog, err := logw.New(logPath, 1<<20, 1)
+	if err != nil {
+		t.Fatalf("open task log: %v", err)
+	}
+	defer rlog.Close()
+	dumpLogOnFailure(t, rlog, logPath)
+
+	task := config.Task{
+		Name:          "test-crasher",
+		Path:          crasher,
+		Enabled:       true,
+		RestartDelay:  50 * time.Millisecond,
+		BackoffMult:   1,
+		BackoffMax:    time.Second,
+		MaxRestarts:   3, // cooldown after 3 crashes in the window
+		RestartWindow: time.Minute,
+		StableAfter:   time.Hour, // counter never resets during the test
+		Cooldown:      time.Minute,
+	}
+	r := NewRunner(task, rlog)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Loop(ctx)
+
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		st := r.Snapshot()
+		if st.State == StateCooldown {
+			if st.Restarts < 3 {
+				t.Fatalf("cooldown after only %d restarts", st.Restarts)
+			}
+			return // success: crash loop detected
+		}
+		if st.State == StateRunning && st.UptimeSec > 5 {
+			t.Fatalf("instant-exit task stayed running: %+v", st)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("did not reach cooldown in time; last state %+v", st)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// TestRunnerManualStopStayParked verifies that a user stop parks the task
+// and a later start revives it.
+func TestRunnerManualStopStayParked(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("integration test requires Windows")
+	}
+	healthy, err := filepath.Abs(filepath.Join("..", "..", "testdata", "healthy.bat"))
+	if err != nil {
+		t.Fatalf("resolve healthy path: %v", err)
+	}
+
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "t.log")
+	rlog, err := logw.New(logPath, 1<<20, 1)
+	if err != nil {
+		t.Fatalf("open task log: %v", err)
+	}
+	defer rlog.Close()
+	dumpLogOnFailure(t, rlog, logPath)
+
+	task := config.Task{
+		Name:          "test-healthy",
+		Path:          healthy,
+		Enabled:       true,
+		RestartDelay:  100 * time.Millisecond,
+		MaxRestarts:   0, // unlimited: keep-alive semantics
+		RestartWindow: time.Minute,
+		StableAfter:   time.Minute,
+		Cooldown:      time.Minute,
+	}
+	r := NewRunner(task, rlog)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Loop(ctx)
+
+	waitState(t, r, StateRunning, 10*time.Second)
+
+	if err := r.request(cmdStop); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	waitState(t, r, StateStopped, 5*time.Second)
+
+	// The stopped task must stay parked (no restarts) while idle.
+	time.Sleep(500 * time.Millisecond)
+	if st := r.Snapshot(); st.State != StateStopped {
+		t.Fatalf("parked task changed state to %s", st.State)
+	}
+
+	if err := r.request(cmdStart); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitState(t, r, StateRunning, 10*time.Second)
+}
+
+// waitState polls until the runner reaches the wanted state.
+func waitState(t *testing.T, r *Runner, want State, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if st := r.Snapshot(); st.State == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("state %s not reached in %s; last %+v", want, timeout, r.Snapshot())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

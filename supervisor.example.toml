@@ -1,0 +1,69 @@
+# PySupervisor configuration (MVP).
+# Copy this file next to supervisor.exe as "supervisor.toml" and edit.
+# The config is hot-reloaded automatically every reload_interval_sec:
+# added tasks start, removed tasks stop, changed tasks restart.
+
+[supervisor]
+# Log directory for supervisor.log and per-task <name>.log files.
+# Relative paths resolve against the config file location.
+log_dir = "logs"
+
+# Admin API + CLI endpoint (bound to loopback only).
+api_addr = "127.0.0.1:8493"
+
+# Optional shared secret. When set, CLI and API calls must send it as
+# "Authorization: Bearer <token>". The CLI reads it from this same file.
+api_token = ""
+
+# How often the config file is checked for changes.
+reload_interval_sec = 5
+
+# Per-log-file rotation: size cap and number of rotated files to keep.
+log_file_max_mb = 5
+log_file_keep = 3
+
+# --- Task fields -------------------------------------------------------------
+# name                  unique id, used for the per-task log file <name>.log
+# path                  script to run: .py, .bat/.cmd, .vbs/.js, or .exe
+# args                  extra command-line arguments
+# cwd                   working directory (default: directory of path)
+# interpreter           python.exe used for .py tasks
+#                       (default: <cwd>/.venv/Scripts/python.exe, then
+#                       <cwd>/venv/..., else "python.exe" from PATH)
+# enabled               false = keep the entry but stay stopped (default true)
+# restart_delay_sec     base delay before restarting a crashed task (default 5)
+# restart_backoff_mult  delay multiplier per consecutive crash; 1 = fixed delay
+#                       (default 1)
+# restart_max_delay_sec cap for the grown delay (default 60)
+# max_restarts          crashes inside restart_window_sec before a cooldown;
+#                       0 = unlimited restarts (default 5)
+# restart_window_sec    sliding window for crash counting (default 300)
+# stable_after_sec      uptime that resets the crash counter (default 60)
+# cooldown_sec          long pause after a detected crash loop (default 600)
+# -----------------------------------------------------------------------------
+
+[[task]]
+name = "tg-bot"
+path = 'C:\_Source\_Python\tg_bot\start.bat'
+args = ["--spoof-offline", "--spoof-min-minutes", "28", "--spoof-max-minutes", "42"]
+cwd = 'C:\_Source\_Python\tg_bot'
+# Crash-loop protection is disabled here: restart forever.
+max_restarts = 0
+
+[[task]]
+name = "oled-webui"
+path = 'C:\_Source\_Python\OledWebUI\start.bat'
+cwd = 'C:\_Source\_Python\OledWebUI'
+max_restarts = 0
+
+[[task]]
+name = "my-py-app"
+path = 'C:\_Source\_Python\my_app\main.py'
+cwd = 'C:\_Source\_Python\my_app'
+# interpreter = 'C:\_Source\_Python\my_app\.venv\Scripts\python.exe'
+
+[[task]]
+name = "rdp"
+# Non-console target (wscript produces no output) runs fine too.
+path = 'C:\Program Files\rdp.vbs'
+max_restarts = 0

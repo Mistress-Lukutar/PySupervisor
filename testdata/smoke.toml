@@ -1,0 +1,20 @@
+# Smoke-test config: tiny delays, one instant-crashing task and one
+# healthy task. Run with:  bin\supervisor.exe console -config testdata\smoke.toml
+
+[supervisor]
+log_dir = "smoke_logs"
+api_addr = "127.0.0.1:8494"
+reload_interval_sec = 60
+
+[[task]]
+name = "crasher"
+path = 'C:\_Source\_Supervisor\testdata\crasher.bat'
+restart_delay_sec = 1
+max_restarts = 3
+restart_window_sec = 60
+stable_after_sec = 3600
+cooldown_sec = 45
+
+[[task]]
+name = "healthy"
+path = 'C:\_Source\_Supervisor\testdata\healthy.bat'
