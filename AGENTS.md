@@ -67,6 +67,9 @@ No cycles: Boot lives in `runtime`, not `core`, for exactly this reason.
 
 ## Windows gotchas
 
+- In PowerShell, `sc` is an alias for `Set-Content`: `sc query PySupervisor` silently
+  creates a file named `query` containing "PySupervisor" instead of querying the
+  service. Use `sc.exe` (and do not commit the stray files this creates).
 - x/sys/windows: `SetInformationJobObject(job, class, uintptr(&info), size)` returns
   `(int, error)`; field is `StartupInfo.StdErr` (not StdError).
 - Batch files need **CRLF** — LF-only `.bat` breaks `goto` labels; testdata bats are CRLF.
