@@ -66,7 +66,10 @@ No cycles: Boot lives in `runtime`, not `core`, for exactly this reason.
   `(int, error)`; field is `StartupInfo.StdErr` (not StdError).
 - Batch files need **CRLF** — LF-only `.bat` breaks `goto` labels; testdata bats are CRLF.
 - `cmd /c` with quoted paths needs the outer-quote trick: `cmd.exe /c ""C:\a b\x.bat" arg"`.
-- Race detector cannot run here (no 64-bit gcc/CGO); verify with plain `go test`.
+- Race detector works: use the 64-bit WinLibs gcc (installed via winget 2026-11-30).
+  The old 32-bit gcc in `C:\MinGW\bin` shadows PATH, so prepend the WinLibs one:
+  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin`,
+  then `CGO_ENABLED=1 go test -race ./...`.
 - `install` requires elevation and registers a real Windows service — never run it from
   an agent session without explicit user confirmation.
 
