@@ -2,7 +2,7 @@
 // Brief:   Per-task supervision state machine (one goroutine per task).
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.1
+// Version: v0.1.2
 
 package core
 
@@ -60,6 +60,10 @@ type AppStatus struct {
 	LastExit  *uint32    `json:"last_exit_code,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
 	Attempt   int        `json:"consecutive_crashes"`
+	// NextRestartAt is the scheduled restart time when in backoff or cooldown; nil otherwise.
+	NextRestartAt *time.Time `json:"next_restart_at,omitempty"`
+	// Stopping indicates a user-initiated stop is in flight.
+	Stopping bool `json:"stopping,omitempty"`
 }
 
 // Runner supervises exactly one task. All externally visible state is
@@ -85,9 +89,10 @@ type Runner struct {
 	ctx       context.Context    // loop context, set when the loop starts
 	cancel    context.CancelFunc // cancels the loop
 
-	current  *proc.Process
-	tracker  CrashTracker
-	userStop bool
+	current     *proc.Process
+	tracker     CrashTracker
+	userStop    bool
+	nextRestart time.Time
 }
 
 // NewRunner creates a runner for the task; the runner does nothing until
@@ -145,6 +150,11 @@ func (r *Runner) Snapshot() AppStatus {
 		t := r.startedAt
 		st.StartedAt = &t
 		st.UptimeSec = time.Since(t).Seconds()
+	}
+	st.Stopping = r.userStop
+	if (r.state == StateBackoff || r.state == StateCooldown) && !r.nextRestart.IsZero() {
+		t := r.nextRestart
+		st.NextRestartAt = &t
 	}
 	return st
 }
@@ -366,6 +376,7 @@ func (r *Runner) launch() error {
 	r.startedAt = now
 	r.lastError = ""
 	r.state = StateRunning
+	r.nextRestart = time.Time{}
 	r.mu.Unlock()
 	r.tracker.OnStart(now)
 	r.eventf("started pid %d: %s", p.Pid, spec.CommandLine)
@@ -416,6 +427,9 @@ func (r *Runner) afterFailure(timer *time.Timer, reason string) {
 	}
 	stopTimer(timer)
 	timer.Reset(delay)
+	r.mu.Lock()
+	r.nextRestart = now.Add(delay)
+	r.mu.Unlock()
 }
 
 func (r *Runner) killCurrent() {
@@ -444,6 +458,9 @@ func (r *Runner) clearUserStop() {
 func (r *Runner) setState(s State) {
 	r.mu.Lock()
 	r.state = s
+	if s != StateBackoff && s != StateCooldown {
+		r.nextRestart = time.Time{}
+	}
 	r.mu.Unlock()
 }
 

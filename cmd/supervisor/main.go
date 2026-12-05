@@ -2,7 +2,7 @@
 // Brief:   CLI entry point: subcommand dispatch for the supervisor binary.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.1
+// Version: v0.1.2
 
 package main
 
@@ -13,10 +13,9 @@ import (
 	"path/filepath"
 
 	"golang.org/x/sys/windows/svc"
-)
 
-// version follows semantic versioning; bump on every functional change.
-const version = "v0.1.0"
+	"pysupervisor/internal/version"
+)
 
 const usage = `PySupervisor %s — keeps Python/bat scripts alive on Windows.
 
@@ -44,7 +43,7 @@ func main() {
 			runService(defaultConfigPath())
 			return
 		}
-		fmt.Printf(usage, version)
+		fmt.Printf(usage, version.Version)
 		os.Exit(2)
 	}
 
@@ -64,12 +63,12 @@ func main() {
 	case "check":
 		cmdCheck(os.Args[2:])
 	case "help", "-h", "--help":
-		fmt.Printf(usage, version)
+		fmt.Printf(usage, version.Version)
 	case "version":
-		fmt.Println(version)
+		fmt.Println(version.Version)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", os.Args[1])
-		fmt.Printf(usage, version)
+		fmt.Printf(usage, version.Version)
 		os.Exit(2)
 	}
 }

@@ -71,6 +71,46 @@ bin\supervisor.exe status -config testdata\smoke.toml
 `crasher` demonstrates backoff and crash-loop cooldown; `healthy` stays
 running. Ctrl+C stops the console instance and both child trees.
 
+## Web dashboard
+
+The supervisor serves a single-file web dashboard at its admin API address
+(config `api_addr`, default `http://127.0.0.1:8493`) — open it in a browser;
+works in both service and console mode.
+
+**Features:**
+
+- **Live task table** polling every 2 s with colored state badges (running,
+  stopped, backoff, cooldown, disabled). For tasks in backoff or cooldown the
+  table shows a live countdown to the next restart. Columns include PID,
+  uptime, restarts, consecutive crashes, last exit code and last error.
+- **Start / Stop / Restart** buttons with confirmation dialogs; per-task
+  **Enabled** toggle (checkbox) that writes `enabled = false` to the config
+  and stops the runner when the task is running.
+- **Add / Edit / Remove** tasks via a modal form. The server validates every
+  edit (temp file + full `config.Load`) before atomically replacing
+  `supervisor.toml`, then applies it via hot reload. **Edit** replaces the
+  entire `[[task]]` block for that task (comments inside the block are not
+  preserved). **Add** appends a new `[[task]]` block at the end of the file.
+- **Log viewer** per task and for `supervisor.log`. Supports configurable tail
+  size, rotated segments (.1 / .2 / .3) and a 2 s follow mode.
+- **Header bar** shows version badge, boot mode (service / console), config
+  path, and a manual "Reload config" button.
+
+**Config editing semantics:** the Enabled toggle performs a targeted line edit
+in `supervisor.toml`, preserving the rest of the file including comments; Add/
+Edit replaces that task's generated `[[task]]` block (comments inside that one
+block are not preserved). The `[supervisor]` section is read-only in the UI
+because it only applies after a service restart.
+
+**Authentication:** when `api_token` is set in the config, the page asks for
+the token once (kept in `sessionStorage`) and sends it as a Bearer header on
+every request. When no `api_token` is configured, a CSRF origin guard rejects
+browser cross-site mutating requests (`Sec-Fetch-Site` / `Origin` checks) while
+the CLI and scripts remain unaffected.
+
+**Security note:** the API binds to loopback by default; keep it that way
+unless you understand the implications.
+
 ## Config reference
 
 See `supervisor.example.toml` — it documents every field. Task states:
@@ -84,7 +124,7 @@ See `supervisor.example.toml` — it documents every field. Task states:
 - Liveness health checks (heartbeat file / TCP port / checker script) — v1.1
 - Graceful stop (console event, then kill) — v1.1; MVP terminates the tree
 - Crash counters are not persisted; a service restart resets them — v1.1
-- Web panel on 127.0.0.1 — v1.2
+- Web panel on 127.0.0.1 (shipped in v0.2.0)
 - External watchdog task (second line after SCM recovery) — v1.2
 - `[supervisor]` settings changes (log_dir, api_addr) need a service restart;
   task sections hot-reload

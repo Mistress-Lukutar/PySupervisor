@@ -2,7 +2,7 @@
 // Brief:   Loopback admin HTTP API used by both the CLI and the web panel.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.5
 
 package api
 
@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"time"
 
+	"pysupervisor/internal/config"
 	"pysupervisor/internal/core"
+	"pysupervisor/internal/webui"
 )
 
 // Backend is the control surface the API exposes over HTTP.
@@ -22,6 +24,14 @@ type Backend interface {
 	StopTask(name string) error
 	RestartTask(name string) error
 	Reload() error
+
+	Tasks() []config.Task
+	AddTask(t config.Task) error
+	UpdateTask(t config.Task) error
+	SetTaskEnabled(name string, enabled bool) error
+	RemoveTask(name string) error
+
+	Meta() MetaInfo
 }
 
 // envelope is the uniform JSON response shape.
@@ -56,9 +66,24 @@ func NewServer(addr, token string, backend Backend) *http.Server {
 		writeJSON(w, envelope{OK: true})
 	})
 
+	mux.HandleFunc("GET /api/tasks", handleGetTasks(backend))
+	mux.HandleFunc("POST /api/tasks", handleAddTask(backend))
+	mux.HandleFunc("POST /api/task/{name}", handleUpdateTask(backend))
+	mux.HandleFunc("POST /api/task/{name}/enabled", handleSetTaskEnabled(backend))
+	mux.HandleFunc("DELETE /api/task/{name}", handleRemoveTask(backend))
+
+	mux.HandleFunc("GET /api/meta", handleMeta(backend))
+	mux.HandleFunc("GET /api/logs/{name}", handleLogs(backend))
+
+	// Embedded dashboard serves at the root path.
+	mux.HandleFunc("GET /{$}", webui.Handler())
+	mux.HandleFunc("GET /favicon.svg", webui.FaviconHandler())
+
 	handler := http.Handler(mux)
 	if token != "" {
 		handler = withAuth(mux, token)
+	} else {
+		handler = withOriginGuard(mux)
 	}
 	return &http.Server{
 		Addr:              addr,
@@ -85,6 +110,30 @@ func withAuth(next http.Handler, token string) http.Handler {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeJSONStatus(w, http.StatusUnauthorized, envelope{OK: false, Error: "missing or invalid bearer token"})
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// withOriginGuard rejects cross-site browser requests on mutating
+// methods. Without it, any web page open in the user's browser could
+// fire state-changing POSTs at the loopback API (CSRF) when no bearer
+// token is configured. Non-browser clients (CLI, curl) send neither
+// header and are unaffected.
+func withOriginGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "POST", "PUT", "PATCH", "DELETE":
+			sfs := r.Header.Get("Sec-Fetch-Site")
+			if sfs != "" && sfs != "same-origin" && sfs != "none" {
+				writeJSONStatus(w, http.StatusForbidden, envelope{OK: false, Error: "cross-site browser request rejected"})
+				return
+			}
+			origin := r.Header.Get("Origin")
+			if origin != "" && origin != "http://"+r.Host {
+				writeJSONStatus(w, http.StatusForbidden, envelope{OK: false, Error: "cross-site browser request rejected"})
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

@@ -2,7 +2,7 @@
 // Brief:   Registry of task runners, lifecycle control and config reload.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.2
 
 package core
 
@@ -128,6 +128,21 @@ func (s *Supervisor) Status() []AppStatus {
 		out = append(out, r.Snapshot())
 	}
 	return out
+}
+
+// Tasks returns the current configuration of every task, sorted by name.
+func (s *Supervisor) Tasks() []config.Task {
+	s.mu.Lock()
+	tasks := make([]config.Task, 0, len(s.cfg.Tasks))
+	for _, t := range s.cfg.Tasks {
+		tasks = append(tasks, *t) // defensive copy
+	}
+	s.mu.Unlock()
+
+	sort.Slice(tasks, func(i, j int) bool {
+		return tasks[i].Name < tasks[j].Name
+	})
+	return tasks
 }
 
 // StartTask starts a task on demand. Starting a running task is a no-op.
@@ -264,4 +279,10 @@ func (s *Supervisor) logf(format string, args ...any) {
 // a dead API, but the fact has to be visible in the log.
 func (s *Supervisor) LogAPIFailure(err error) {
 	s.logf("admin api: %v", err)
+}
+
+// LogAdminAction records a config mutation made through the admin API,
+// giving every externally driven change an audit trail in supervisor.log.
+func (s *Supervisor) LogAdminAction(format string, args ...any) {
+	s.logf("admin api: "+format, args...)
 }

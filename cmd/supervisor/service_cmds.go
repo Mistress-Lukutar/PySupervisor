@@ -2,7 +2,7 @@
 // Brief:   Service lifecycle and console-mode commands.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.1
 
 package main
 
@@ -60,7 +60,7 @@ func runService(cfgPath string) {
 func cmdConsole(args []string) {
 	cfgPath := resolveConfigPath(flag.NewFlagSet("console", flag.ExitOnError), args)
 
-	rt, err := runtime.Boot(cfgPath)
+	rt, err := runtime.Boot(cfgPath, runtime.BootModeConsole)
 	if err != nil {
 		fatal("%v", err)
 	}

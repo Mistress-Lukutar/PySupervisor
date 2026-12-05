@@ -2,7 +2,7 @@
 // Brief:   Windows service integration: handler, install, uninstall.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.1
 
 package winsvc
 
@@ -33,7 +33,7 @@ type App struct {
 func (a *App) Execute(_ []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	changes <- svc.Status{State: svc.StartPending, WaitHint: 15000}
 
-	rt, err := runtime.Boot(a.CfgPath)
+	rt, err := runtime.Boot(a.CfgPath, runtime.BootModeService)
 	if err != nil {
 		// The service exits with a non-zero code; SCM recovery actions
 		// configured by Install restart it automatically.

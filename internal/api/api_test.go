@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"pysupervisor/internal/config"
 	"pysupervisor/internal/core"
 )
 
@@ -41,6 +42,15 @@ func (f *fakeBackend) Reload() error {
 	f.lastAction = "reload"
 	return f.err
 }
+
+func (f *fakeBackend) Tasks() []config.Task           { return nil }
+func (f *fakeBackend) AddTask(t config.Task) error    { return f.err }
+func (f *fakeBackend) UpdateTask(t config.Task) error { return f.err }
+func (f *fakeBackend) SetTaskEnabled(name string, enabled bool) error {
+	return f.err
+}
+func (f *fakeBackend) RemoveTask(name string) error { return f.err }
+func (f *fakeBackend) Meta() MetaInfo               { return MetaInfo{Version: "test"} }
 
 func postJSON(t *testing.T, h http.Handler, path, token string) envelope {
 	t.Helper()

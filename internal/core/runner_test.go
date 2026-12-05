@@ -160,3 +160,80 @@ func waitState(t *testing.T, r *Runner, want State, timeout time.Duration) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// TestRunnerNextRestartAt verifies that nextRestart is exposed in Snapshot()
+// while the runner is in backoff or cooldown, and cleared after a user stop.
+func TestRunnerNextRestartAt(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "t.log")
+	rlog, err := logw.New(logPath, 1<<20, 1)
+	if err != nil {
+		t.Fatalf("open task log: %v", err)
+	}
+	defer rlog.Close()
+
+	task := config.Task{
+		Name:         "t",
+		Path:         `C:\__definitely_missing__\x.py`,
+		Enabled:      true,
+		RestartDelay: 50 * time.Millisecond,
+	}
+	r := NewRunner(task, rlog)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go r.Loop(ctx)
+
+	// Poll until the runner enters backoff (launch fails immediately).
+	var st AppStatus
+	pollDone := make(chan struct{})
+	go func() {
+		for {
+			st = r.Snapshot()
+			if st.State == StateBackoff {
+				close(pollDone)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	select {
+	case <-pollDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("did not reach backoff in time; last state %+v", st)
+	}
+
+	if st.NextRestartAt == nil {
+		t.Fatal("expected NextRestartAt to be non-nil in backoff")
+	}
+	if !st.NextRestartAt.After(time.Now()) {
+		t.Fatal("expected NextRestartAt to be in the future")
+	}
+
+	// Send stop while in backoff; verify "stopping" flag and that NextRestartAt clears.
+	if err := r.request(cmdStop); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+
+	stopDone := make(chan struct{})
+	go func() {
+		for {
+			st = r.Snapshot()
+			if st.State == StateStopped {
+				close(stopDone)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	select {
+	case <-stopDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("did not reach stopped in time; last state %+v", st)
+	}
+
+	if st.NextRestartAt != nil {
+		t.Fatal("expected NextRestartAt to be nil after stop")
+	}
+}

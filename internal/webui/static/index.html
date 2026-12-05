@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PySupervisor</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+/* ── dark console palette ─────────────────────────────────────── */
+:root {
+  --bg:        #0d1117;
+  --panel:     #161b22;
+  --border:    #30363d;
+  --text:      #e6edf3;
+  --muted:     #8b949e;
+  --running:   #2ea043;
+  --stopped:   #6e7681;
+  --backoff:   #d29922;
+  --cooldown:  #f85149;
+  --disabled:  #a371f7;
+  --danger:    #f85149;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; font-size:14px; }
+code,kbd,pre,tt,var{font-family:'Cascadia Code','Fira Code',ui-monospace,SFMono-Regular,Consolas,Liberation Mono,monospace;}
+
+/* ── header bar ──────────────────────────────────────────────── */
+#header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--border); flex-wrap:wrap; }
+#header h1 { font-size:16px; font-weight:700; white-space:nowrap; }
+.badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; background:var(--border); color:var(--muted); }
+#cfg-path { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:12px; max-width:400px; }
+#btn-reload, #btn-add-task, #btn-sup-log { padding:5px 14px; border:1px solid var(--border); border-radius:6px; background:var(--panel); color:var(--text); cursor:pointer; font-size:12px; }
+#btn-reload:hover, #btn-add-task:hover, #btn-sup-log:hover { background:var(--border); }
+#btn-reload { margin-left:auto; }
+
+/* ── banners ─────────────────────────────────────────────────── */
+.banner { padding:8px 16px; font-size:13px; display:none; align-items:center; gap:8px; }
+.banner.error   { background:#3d1f28; color:#f85149; border-bottom:1px solid #6e2d3a; }
+.banner.warn    { background:#2d2716; color:#d29922; border-bottom:1px solid #6e5c1a; }
+.banner.show { display:flex; }
+.banner input[type=text] { padding:4px 8px; border:1px solid var(--border); border-radius:4px; background:var(--bg); color:var(--text); font-size:12px; width:240px; }
+.banner button { padding:4px 10px; border:1px solid var(--border); border-radius:4px; background:var(--panel); color:var(--text); cursor:pointer; font-size:12px; }
+
+/* ── table ───────────────────────────────────────────────────── */
+#table-wrap { overflow-x:auto; padding:0 16px; }
+table { width:100%; border-collapse:collapse; margin-top:8px; font-size:13px; }
+th { text-align:left; padding:8px 10px; border-bottom:2px solid var(--border); color:var(--muted); font-weight:600; white-space:nowrap; font-size:11px; text-transform:uppercase; letter-spacing:.5px; }
+td { padding:7px 10px; border-bottom:1px solid var(--border); vertical-align:middle; }
+tr:hover td { background:rgba(255,255,255,.03); }
+
+/* ── state badges ────────────────────────────────────────────── */
+.state-badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; color:#0d1117; }
+.state-badge.running   { background:var(--running); }
+.state-badge.stopped   { background:var(--stopped); }
+.state-badge.backoff   { background:var(--backoff); }
+.state-badge.cooldown  { background:var(--cooldown); }
+.state-badge.disabled  { background:var(--disabled); color:#fff; }
+.stopping-label { font-size:10px; color:var(--muted); margin-left:6px; animation:pulse 1.2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1}50%{opacity:.35} }
+.countdown { font-size:11px; color:var(--muted); margin-left:6px; }
+
+/* ── danger row / cell ───────────────────────────────────────── */
+td.danger { color:var(--danger); font-weight:700; }
+
+/* ── action buttons ──────────────────────────────────────────── */
+.btn-sm { padding:3px 9px; border:1px solid var(--border); border-radius:4px; background:var(--panel); color:var(--text); cursor:pointer; font-size:11px; margin-right:4px; }
+.btn-sm:hover:not(:disabled) { background:var(--border); }
+.btn-sm:disabled { opacity:.35; cursor:default; }
+.btn-sm.danger { border-color:var(--danger); color:var(--danger); }
+.btn-sm.danger:hover:not(:disabled) { background:var(--danger); color:var(--bg); }
+
+/* ── checkbox ────────────────────────────────────────────────── */
+input[type=checkbox] { width:16px; height:16px; accent-color:var(--running); cursor:pointer; }
+
+/* ── footer ──────────────────────────────────────────────────── */
+footer { padding:10px 16px; color:var(--muted); font-size:11px; border-top:1px solid var(--border); margin-top:24px; }
+
+/* ── modal / drawer overlay ──────────────────────────────────── */
+.overlay { position:fixed; inset:0; background:rgba(0,0,0,.55); z-index:1000; display:none; justify-content:center; align-items:flex-start; padding-top:60px; }
+.overlay.show { display:flex; }
+.panel { background:var(--panel); border:1px solid var(--border); border-radius:8px; max-height:80vh; overflow:auto; min-width:420px; max-width:700px; padding:20px 24px; }
+.panel.log-panel { min-width:560px; max-width:900px; }
+.panel-title { font-size:15px; font-weight:700; margin-bottom:14px; }
+.panel-note { font-size:11px; color:var(--muted); margin-bottom:12px; }
+.form-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.form-row label { width:150px; text-align:right; font-size:12px; color:var(--muted); flex-shrink:0; }
+.form-row input[type=text],
+.form-row input[type=number],
+.form-row textarea { flex:1; padding:5px 8px; border:1px solid var(--border); border-radius:4px; background:var(--bg); color:var(--text); font-size:12px; font-family:inherit; }
+.form-row textarea { resize:vertical; min-height:40px; }
+.form-row input[disabled] { opacity:.5; cursor:default; }
+.form-row .err-line { width:100%; color:var(--danger); font-size:11px; margin-top:2px; min-height:16px; }
+.panel-actions { display:flex; gap:8px; justify-content:flex-end; margin-top:14px; }
+
+/* ── log drawer controls ─────────────────────────────────────── */
+.log-controls { display:flex; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+.log-controls label { font-size:12px; color:var(--muted); }
+.log-controls select,
+.log-controls input[type=number] { padding:4px 6px; border:1px solid var(--border); border-radius:4px; background:var(--bg); color:var(--text); font-size:12px; }
+.log-controls input[type=number] { width:70px; }
+.log-controls label.follow-label { display:flex; align-items:center; gap:4px; cursor:pointer; }
+.log-pre { background:var(--bg); border:1px solid var(--border); border-radius:4px; padding:10px; font-size:12px; line-height:1.5; max-height:60vh; overflow:auto; white-space:pre-wrap; word-break:break-all; color:var(--text); }
+.log-pre .muted { color:var(--muted); }
+</style>
+</head>
+<body>
+
+<!-- ═══ header ═══ -->
+<div id="header">
+  <h1>PySupervisor</h1>
+  <span class="badge" id="ver-badge">—</span>
+  <span class="badge" id="mode-badge">—</span>
+  <span id="cfg-path" title="">—</span>
+  <button id="btn-add-task" onclick="openEditor('add')">+ Add task</button>
+  <button id="btn-sup-log" onclick="openLogDrawer('supervisor')">Supervisor log</button>
+  <button id="btn-reload" onclick="doReload()">Reload config</button>
+</div>
+
+<!-- ═══ banners ═══ -->
+<div class="banner error" id="err-banner">⚠ API unreachable — retrying…</div>
+<div class="banner warn" id="auth-banner">
+  🔑 Bearer token required: <input type="text" id="token-input" placeholder="Bearer token">
+  <button onclick="saveToken()">Save</button>
+</div>
+
+<!-- ═══ table ═══ -->
+<div id="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Name</th><th>State</th><th>Enabled</th><th>PID</th>
+        <th>Uptime</th><th>Restarts</th><th>Crashes</th>
+        <th>Last exit</th><th>Error</th><th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+</div>
+
+<!-- ═══ footer ═══ -->
+<footer id="footer">polling every 2s · <span id="foot-cfg">—</span></footer>
+
+<!-- ═══ editor modal ═══ -->
+<div class="overlay" id="editor-overlay">
+  <div class="panel">
+    <div class="panel-title" id="editor-title"></div>
+    <div class="panel-note" id="editor-note" style="display:none"></div>
+    <div class="form-row"><label>Name</label><input type="text" id="ed-name" disabled></div>
+    <div class="form-row"><label>Path</label><input type="text" id="ed-path" required></div>
+    <div class="form-row"><label>Args</label><textarea id="ed-args" rows="2"></textarea></div>
+    <div class="form-row"><label>Cwd</label><input type="text" id="ed-cwd"></div>
+    <div class="form-row"><label>Interpreter</label><input type="text" id="ed-interpreter"></div>
+    <div class="form-row"><label>Enabled</label><input type="checkbox" id="ed-enabled" checked></div>
+    <div class="form-row"><label>Restart delay (sec)</label><input type="number" id="ed-restart-delay" placeholder="5"></div>
+    <div class="form-row"><label>Backoff mult</label><input type="number" step="0.1" id="ed-backoff-mult" placeholder="1"></div>
+    <div class="form-row"><label>Max delay (sec)</label><input type="number" id="ed-max-delay" placeholder="60"></div>
+    <div class="form-row"><label>Max restarts</label><input type="number" id="ed-max-restarts" placeholder="5"></div>
+    <div class="form-row"><label>Restart window (sec)</label><input type="number" id="ed-restart-window" placeholder="300"></div>
+    <div class="form-row"><label>Stable after (sec)</label><input type="number" id="ed-stable-after" placeholder="60"></div>
+    <div class="form-row"><label>Cooldown (sec)</label><input type="number" id="ed-cooldown" placeholder="600"></div>
+    <div class="form-row"><div class="err-line" id="ed-error"></div></div>
+    <div class="panel-actions">
+      <button class="btn-sm" onclick="closeEditor()">Cancel</button>
+      <button class="btn-sm" onclick="doSaveTask()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ log drawer overlay ═══ -->
+<div class="overlay" id="log-overlay">
+  <div class="panel log-panel">
+    <div class="panel-title" id="log-title"></div>
+    <div class="log-controls">
+      <label>Source: <select id="log-source"></select></label>
+      <label>Tail: <input type="number" id="log-tail" value="200" min="1" max="2000"></label>
+      <label class="follow-label"><input type="checkbox" id="log-follow"> Follow</label>
+      <button class="btn-sm" onclick="doLogRefresh()">Refresh</button>
+      <button class="btn-sm" onclick="closeLogDrawer()">Close</button>
+    </div>
+    <pre class="log-pre" id="log-content"></pre>
+  </div>
+</div>
+
+<script>
+/* ── state ─────────────────────────────────────────────────────── */
+var lastStatus     = [];   // parsed snapshot from last fetch
+var metaInfo       = null; // parsed /api/meta result
+var countdowns     = {};   // name → countdown-text-node map
+var uptimes        = {};   // name → { cell: td, baseSec: number }
+var pendingRetry   = null; // { path, opts } to retry after auth
+var lastRenderSig  = '';   // stable-field signature for diff comparison
+var lastFetchTime  = 0;    // Date.now() of last successful /api/status fetch
+
+// Editor state
+var editorMode  = '';   // 'add' or 'edit'
+var editOrigName = '';  // original task name (for identity in edit mode)
+var fetchTaskCache = {}; // cached /api/tasks for quick lookup
+
+// Log drawer state
+var logFollowTimer = null; // setTimeout id for follow polling
+var logSourcePreset = '';  // initial source preset
+
+/* ── helpers ───────────────────────────────────────────────────── */
+function $(id) { return document.getElementById(id); }
+
+function humanizeUptime(sec) {
+  if (sec == null || sec < 0) return '—';
+  var s = Math.floor(sec);
+  if (s < 60) return s + 's';
+  var m = Math.floor(s / 60);
+  s = s % 60;
+  if (m < 60) return ('0' + m).slice(-2) + 'm ' + ('0' + s).slice(-2) + 's';
+  var h = Math.floor(m / 60);
+  m = m % 60;
+  return h + 'h ' + ('0' + m).slice(-2) + 'm ' + ('0' + s).slice(-2) + 's';
+}
+
+/* Return a stable-field snapshot for render-signature comparison.
+   Excludes uptime_sec (changes every poll) and started_at (changes on restart). */
+function stableFields(statuses) {
+  var out = [];
+  for (var i = 0; i < statuses.length; i++) {
+    var s = statuses[i];
+    out.push([s.name, s.state, s.enabled, s.pid, s.restarts,
+              s.consecutive_crashes, s.last_exit_code, s.last_error,
+              s.stopping, s.next_restart_at]);
+  }
+  return JSON.stringify(out);
+}
+
+function getBearerToken() {
+  return sessionStorage.getItem('pysupervisor_token') || '';
+}
+
+/* ── API wrapper ──────────────────────────────────────────────── */
+function api(path, opts) {
+  opts = opts || {};
+  var token = getBearerToken();
+  if (token) {
+    opts.headers = Object.assign(opts.headers || {}, { 'Authorization': 'Bearer ' + token });
+  }
+  return fetch(path, opts).then(function(resp) {
+    if (resp.status === 401) {
+      showBanner('auth');
+      pendingRetry = { path: path, opts: opts };
+      throw new Error('401');
+    }
+    if (resp.status === 403) {
+      showToast('request rejected', 'warn');
+      throw new Error('403');
+    }
+    return resp.json().then(function(body) {
+      if (!body.ok) throw new Error(body.error || 'unknown error');
+      return body;
+    });
+  }).catch(function(err) {
+    if (err.message === '401' || err.message === '403') throw err;
+    showBanner('error');
+    throw err;
+  });
+}
+
+/* ── banners ──────────────────────────────────────────────────── */
+function showBanner(type) {
+  $('err-banner').className = 'banner error' + (type === 'error' ? ' show' : '');
+  $('auth-banner').className = 'banner warn' + (type === 'auth' ? ' show' : '');
+}
+
+function hideBanners() {
+  $('err-banner').className = 'banner error';
+  $('auth-banner').className = 'banner warn';
+  pendingRetry = null;
+}
+
+/* ── toasts ───────────────────────────────────────────────────── */
+function showToast(msg, type) {
+  var el = document.createElement('div');
+  el.style.cssText = 'position:fixed;top:60px;right:16px;padding:8px 16px;border-radius:6px;font-size:13px;z-index:999;background:' + (type === 'warn' ? '#2d2716' : '#161b22') + ';color:' + (type === 'warn' ? '#d29922' : '#e6edf3') + ';border:1px solid #30363d;';
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(function() { el.remove(); }, 2500);
+}
+
+/* ── meta fetch ───────────────────────────────────────────────── */
+function fetchMeta() {
+  return api('/api/meta').then(function(body) {
+    metaInfo = body.data;
+    $('ver-badge').textContent = metaInfo.version || '';
+    $('mode-badge').textContent = metaInfo.boot_mode || '';
+    var cp = metaInfo.config_path || '';
+    $('cfg-path').textContent = cp;
+    $('cfg-path').title = cp;
+    $('foot-cfg').textContent = cp;
+  });
+}
+
+/* ── status fetch ─────────────────────────────────────────────── */
+function fetchStatus() {
+  return api('/api/status').then(function(body) {
+    hideBanners();
+    lastFetchTime = Date.now();
+    lastStatus = body.data || [];
+    var sig = stableFields(lastStatus);
+    if (sig !== lastRenderSig) {
+      lastRenderSig = sig;
+      renderTable(lastStatus);
+    }
+    updateCountdowns(lastStatus);
+  });
+}
+
+/* ── reload config ────────────────────────────────────────────── */
+function doReload() {
+  api('/api/reload', { method: 'POST' }).then(function() {
+    showToast('config reloaded', '');
+  }).catch(function(err) {
+    if (err.message !== '401' && err.message !== '403') {
+      showToast(err.message || 'reload failed', 'warn');
+    }
+  });
+}
+
+/* ── save bearer token ────────────────────────────────────────── */
+function saveToken() {
+  var t = $('token-input').value.trim();
+  sessionStorage.setItem('pysupervisor_token', t);
+  hideBanners();
+  showToast('token saved', '');
+  if (pendingRetry) {
+    api(pendingRetry.path, pendingRetry.opts).then(function() {
+      fetchStatus(); // re-fetch status after token success
+    }).catch(function() {});
+  }
+}
+
+/* ── task action helpers ──────────────────────────────────────── */
+function doAction(path, name) {
+  api(path, { method: 'POST' }).then(function() {
+    fetchStatus(); // refresh after mutation
+  }).catch(function(err) {
+    if (err.message === '401' || err.message === '403') return;
+    alert('request failed');
+  });
+}
+
+function doStart(name)   { doAction('/api/start/' + encodeURIComponent(name), name); }
+function doStop(name)    { doAction('/api/stop/' + encodeURIComponent(name), name); }
+function doRestart(name) { doAction('/api/restart/' + encodeURIComponent(name), name); }
+
+function doToggleEnabled(name, cb) {
+  var checked = cb.checked;
+  api('/api/task/' + encodeURIComponent(name) + '/enabled', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: checked })
+  }).then(function() { fetchStatus(); }).
+  catch(function(err) {
+    if (err.message === '401' || err.message === '403') return;
+    alert(err.message || 'request failed');
+    cb.checked = !checked; // revert
+  });
+}
+
+/* ── remove task ──────────────────────────────────────────────── */
+function doRemoveTask(name) {
+  if (!confirm("Remove task '" + name + "' from the config?\nThis deletes its [[task]] block and stops it (the process tree is killed).")) return;
+  api('/api/task/' + encodeURIComponent(name), { method: 'DELETE' }).then(function() {
+    showToast('task removed', '');
+    fetchStatus();
+  }).catch(function(err) {
+    if (err.message === '401' || err.message === '403') return;
+    alert(err.message);
+  });
+}
+
+/* ── render table (XSS-safe via createElement / textContent) ─── */
+function renderTable(statuses) {
+  var tbody = $('tbody');
+  while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+
+  for (var i = 0; i < statuses.length; i++) {
+    var st = statuses[i];
+    var tr = document.createElement('tr');
+
+    // Name
+    var tdName = document.createElement('td');
+    var nameSpan = document.createElement('code');
+    nameSpan.textContent = st.name;
+    nameSpan.style.fontWeight = '700';
+    tdName.appendChild(nameSpan);
+    tr.appendChild(tdName);
+
+    // State
+    var tdState = document.createElement('td');
+    var badge = document.createElement('span');
+    badge.className = 'state-badge ' + st.state;
+    badge.textContent = st.state;
+    tdState.appendChild(badge);
+
+    // Stopping label
+    if (st.stopping) {
+      var sl = document.createElement('span');
+      sl.className = 'stopping-label';
+      sl.textContent = 'stopping…';
+      tdState.appendChild(sl);
+    }
+
+    // Countdown for backoff/cooldown
+    if ((st.state === 'backoff' || st.state === 'cooldown') && st.next_restart_at) {
+      var cd = document.createElement('span');
+      cd.className = 'countdown';
+      cd.id = 'cd-' + st.name;
+      tdState.appendChild(cd);
+      countdowns[st.name] = cd;
+    }
+    tr.appendChild(tdState);
+
+    // Enabled checkbox
+    var tdEnabled = document.createElement('td');
+    // let (not var): the onchange closure below must bind THIS row's checkbox,
+    // not whichever node the shared loop variable points to when the handler runs.
+    let cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = st.enabled;
+    cb.title = 'Toggle enabled';
+    (function(name) {
+      cb.onchange = function() { doToggleEnabled(name, cb); };
+    })(st.name);
+    tdEnabled.appendChild(cb);
+    tr.appendChild(tdEnabled);
+
+    // PID
+    var tdPid = document.createElement('td');
+    tdPid.textContent = (st.pid != null) ? String(st.pid) : '—';
+    tr.appendChild(tdPid);
+
+    // Uptime (registered in uptimes map for in-place ticker updates)
+    var tdUptime = document.createElement('td');
+    tdUptime.id = 'up-' + st.name;
+    tdUptime.textContent = humanizeUptime(st.uptime_sec);
+    if (st.state === 'running') {
+      uptimes[st.name] = { cell: tdUptime, baseSec: st.uptime_sec || 0 };
+    } else {
+      uptimes[st.name] = { cell: tdUptime, baseSec: null };
+    }
+    tr.appendChild(tdUptime);
+
+    // Restarts
+    var tdRestarts = document.createElement('td');
+    tdRestarts.textContent = String(st.restarts);
+    tr.appendChild(tdRestarts);
+
+    // Crashes (danger class when > 0)
+    var tdCrashes = document.createElement('td');
+    if (st.consecutive_crashes > 0) {
+      tdCrashes.className = 'danger';
+    }
+    tdCrashes.textContent = String(st.consecutive_crashes);
+    tr.appendChild(tdCrashes);
+
+    // Last exit code
+    var tdExit = document.createElement('td');
+    if (st.last_exit_code != null) {
+      tdExit.textContent = String(st.last_exit_code);
+      if (st.last_exit_code !== 0) tdExit.className = 'danger';
+    } else {
+      tdExit.textContent = '—';
+    }
+    tr.appendChild(tdExit);
+
+    // Error
+    var tdErr = document.createElement('td');
+    if (st.last_error && st.last_error.length > 0) {
+      var errText = st.last_error;
+      if (errText.length > 40) {
+        var span = document.createElement('span');
+        span.textContent = errText.substring(0, 40) + '…';
+        span.title = errText;
+        tdErr.appendChild(span);
+      } else {
+        tdErr.textContent = errText;
+      }
+    } else {
+      tdErr.textContent = '—';
+    }
+    tr.appendChild(tdErr);
+
+    // Actions
+    var tdActions = document.createElement('td');
+
+    var btnStart = document.createElement('button');
+    btnStart.className = 'btn-sm';
+    btnStart.textContent = 'Start';
+    btnStart.disabled = (st.state === 'running');
+    btnStart.onclick = (function(n) { return function() { doStart(n); }; })(st.name);
+    tdActions.appendChild(btnStart);
+
+    var btnStop = document.createElement('button');
+    btnStop.className = 'btn-sm';
+    btnStop.textContent = 'Stop';
+    btnStop.disabled = (st.state === 'stopped' || st.state === 'disabled');
+    btnStop.onclick = (function(n) { return function() { doStop(n); }; })(st.name);
+    tdActions.appendChild(btnStop);
+
+    var btnRestart = document.createElement('button');
+    btnRestart.className = 'btn-sm';
+    btnRestart.textContent = 'Restart';
+    btnRestart.disabled = (st.state === 'disabled');
+    btnRestart.onclick = (function(n) { return function() { doRestart(n); }; })(st.name);
+    tdActions.appendChild(btnRestart);
+
+    var btnLogs = document.createElement('button');
+    btnLogs.className = 'btn-sm';
+    btnLogs.textContent = 'Logs';
+    btnLogs.onclick = (function(n) { return function() { openLogDrawer(n); }; })(st.name);
+    tdActions.appendChild(btnLogs);
+
+    var btnEdit = document.createElement('button');
+    btnEdit.className = 'btn-sm';
+    btnEdit.textContent = 'Edit';
+    btnEdit.onclick = (function(n) { return function() { openEditor('edit', n); }; })(st.name);
+    tdActions.appendChild(btnEdit);
+
+    var btnRemove = document.createElement('button');
+    btnRemove.className = 'btn-sm danger';
+    btnRemove.textContent = 'Remove';
+    btnRemove.onclick = (function(n) { return function() { doRemoveTask(n); }; })(st.name);
+    tdActions.appendChild(btnRemove);
+
+    tr.appendChild(tdActions);
+
+    tbody.appendChild(tr);
+  }
+}
+
+/* ── countdowns (1s ticker, updates only text nodes) ─────────── */
+function updateCountdowns(statuses) {
+  var now = Date.now();
+  for (var i = 0; i < statuses.length; i++) {
+    var st = statuses[i];
+    if ((st.state === 'backoff' || st.state === 'cooldown') && st.next_restart_at) {
+      var target = new Date(st.next_restart_at).getTime();
+      var remaining = Math.ceil((target - now) / 1000);
+      if (remaining < 0) remaining = 0;
+      var el = countdowns[st.name];
+      if (el) el.textContent = 'restart in ' + remaining + 's';
+    }
+  }
+}
+
+/* ── uptimes (1s ticker, updates only text nodes) ────────────── */
+function updateUptimes(statuses) {
+  var now = Date.now();
+  for (var i = 0; i < statuses.length; i++) {
+    var st = statuses[i];
+    if (st.state === 'running' && uptimes[st.name]) {
+      var elapsedSec = (now - lastFetchTime) / 1000;
+      var displaySec = (st.uptime_sec || 0) + elapsedSec;
+      uptimes[st.name].cell.textContent = humanizeUptime(displaySec);
+    }
+  }
+}
+
+/* ── editor modal ─────────────────────────────────────────────── */
+function openEditor(mode, name) {
+  editorMode = mode;
+  $('editor-overlay').className = 'overlay show';
+  $('ed-error').textContent = '';
+
+  if (mode === 'edit') {
+    editOrigName = name || '';
+    $('editor-title').textContent = "Edit task '" + editOrigName + "'";
+    $('editor-note').style.display = 'block';
+    $('editor-note').textContent = "Saving replaces the task's config block; the task restarts on apply.";
+    $('ed-name').disabled = true;
+    api('/api/tasks').then(function(body) {
+      var tasks = body.data || [];
+      var found = null;
+      for (var i = 0; i < tasks.length; i++) { if (tasks[i].name === editOrigName) { found = tasks[i]; break; } }
+      populateEditorForm(found);
+    }).catch(function(err) {
+      $('ed-error').textContent = 'failed to load task config';
+    });
+  } else {
+    editOrigName = '';
+    $('editor-title').textContent = 'Add task';
+    $('editor-note').style.display = 'none';
+    $('ed-name').disabled = false;
+    clearEditorForm();
+  }
+}
+
+function closeEditor() {
+  $('editor-overlay').className = 'overlay';
+  editorMode = '';
+  editOrigName = '';
+}
+
+function clearEditorForm() {
+  var ids = ['ed-name','ed-path','ed-cwd','ed-interpreter',
+             'ed-restart-delay','ed-backoff-mult','ed-max-delay',
+             'ed-max-restarts','ed-restart-window','ed-stable-after','ed-cooldown'];
+  for (var i = 0; i < ids.length; i++) {
+    var el = $(ids[i]);
+    if (el.tagName === 'INPUT' && el.type !== 'checkbox') el.value = '';
+  }
+  $('ed-args').value = '';
+  $('ed-enabled').checked = true;
+
+  // Prefill number fields with config defaults for add mode
+  var defaults = {
+    'ed-restart-delay': 5,
+    'ed-backoff-mult': 1,
+    'ed-max-delay': 60,
+    'ed-max-restarts': 5,
+    'ed-restart-window': 300,
+    'ed-stable-after': 60,
+    'ed-cooldown': 600
+  };
+  for (var k in defaults) {
+    if (defaults.hasOwnProperty(k)) $(k).value = String(defaults[k]);
+  }
+}
+
+function populateEditorForm(task) {
+  if (!task) return;
+  var ids = ['ed-name','ed-path','ed-cwd','ed-interpreter'];
+  for (var i = 0; i < ids.length; i++) {
+    $(ids[i]).value = task[ids[i]] || '';
+  }
+  $('ed-args').value = (task.args && task.args.length) ? task.args.join('\n') : '';
+  $('ed-enabled').checked = !!task.enabled;
+
+  var numIds = [
+    ['ed-restart-delay', 'restart_delay_sec'],
+    ['ed-backoff-mult', 'restart_backoff_mult'],
+    ['ed-max-delay', 'restart_max_delay_sec'],
+    ['ed-max-restarts', 'max_restarts'],
+    ['ed-restart-window', 'restart_window_sec'],
+    ['ed-stable-after', 'stable_after_sec'],
+    ['ed-cooldown', 'cooldown_sec']
+  ];
+  for (var i = 0; i < numIds.length; i++) {
+    var val = task[numIds[i][1]];
+    $(numIds[i][0]).value = (val != null) ? String(val) : '';
+  }
+}
+
+function doSaveTask() {
+  $('ed-error').textContent = '';
+
+  // Validate required fields
+  var path = $('ed-path').value.trim();
+  if (!path) {
+    $('ed-error').textContent = 'Path is required.';
+    return;
+  }
+
+  // Parse and validate number fields
+  var numFields = [
+    ['ed-restart-delay', 'restart_delay_sec'],
+    ['ed-backoff-mult', 'restart_backoff_mult'],
+    ['ed-max-delay', 'restart_max_delay_sec'],
+    ['ed-max-restarts', 'max_restarts'],
+    ['ed-restart-window', 'restart_window_sec'],
+    ['ed-stable-after', 'stable_after_sec'],
+    ['ed-cooldown', 'cooldown_sec']
+  ];
+
+  var payload = {};
+  for (var i = 0; i < numFields.length; i++) {
+    var raw = $(numFields[i][0]).value.trim();
+    if (raw !== '') {
+      var parsed = parseFloat(raw);
+      if (isNaN(parsed)) {
+        $('ed-error').textContent = 'Invalid number in ' + numFields[i][1] + '.';
+        return;
+      }
+      payload[numFields[i][1]] = parsed;
+    }
+  }
+
+  // Args: split by newline, trim, drop empty
+  var argsRaw = $('ed-args').value;
+  if (argsRaw.trim() !== '') {
+    var argsArr = argsRaw.split('\n').map(function(s) { return s.trim(); }).filter(function(s) { return s.length > 0; });
+    if (argsArr.length > 0) payload.args = argsArr;
+  }
+
+  // Optional string fields — omit when empty
+  var cwd = $('ed-cwd').value.trim();
+  if (cwd) payload.cwd = cwd;
+  var interp = $('ed-interpreter').value.trim();
+  if (interp) payload.interpreter = interp;
+
+  // Name and enabled always present
+  payload.name = $('ed-name').value.trim();
+  payload.path = path;
+  payload.enabled = $('ed-enabled').checked;
+
+  var endpoint, method;
+  if (editorMode === 'add') {
+    endpoint = '/api/tasks';
+    method = 'POST';
+  } else {
+    endpoint = '/api/task/' + encodeURIComponent(editOrigName);
+    method = 'POST';
+  }
+
+  api(endpoint, {
+    method: method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  }).then(function() {
+    closeEditor();
+    showToast(editorMode === 'add' ? 'task added' : 'task saved', '');
+    fetchStatus();
+  }).catch(function(err) {
+    if (err.message === '401' || err.message === '403') return;
+    $('ed-error').textContent = err.message;
+  });
+}
+
+// Close editor on Escape
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape') {
+    if ($('editor-overlay').className.indexOf('show') !== -1) closeEditor();
+    if ($('log-overlay').className.indexOf('show') !== -1) closeLogDrawer();
+  }
+});
+
+/* ── log drawer ───────────────────────────────────────────────── */
+function openLogDrawer(sourceName) {
+  logSourcePreset = sourceName;
+  $('log-overlay').className = 'overlay show';
+  $('log-title').textContent = 'Logs: ' + sourceName;
+  $('log-content').textContent = '';
+
+  // Build source options
+  var select = $('log-source');
+  while (select.firstChild) select.removeChild(select.firstChild);
+
+  // Add task names from lastStatus
+  for (var i = 0; i < lastStatus.length; i++) {
+    var opt = document.createElement('option');
+    opt.value = lastStatus[i].name;
+    opt.textContent = lastStatus[i].name;
+    select.appendChild(opt);
+  }
+
+  // Add "supervisor"
+  var supOpt = document.createElement('option');
+  supOpt.value = 'supervisor';
+  supOpt.textContent = 'supervisor';
+  select.appendChild(supOpt);
+
+  // Add rotated variants for current source task (value uses '#' to encode rotation)
+  var src = sourceName;
+  if (src !== 'supervisor') {
+    for (var r = 1; r <= 3; r++) {
+      var rotOpt = document.createElement('option');
+      rotOpt.value = src + '#' + r;
+      rotOpt.textContent = src + ' (.' + r + ')';
+      select.appendChild(rotOpt);
+    }
+  } else {
+    for (var r2 = 1; r2 <= 3; r2++) {
+      var supRotOpt = document.createElement('option');
+      supRotOpt.value = 'supervisor#' + r2;
+      supRotOpt.textContent = 'supervisor (.' + r2 + ')';
+      select.appendChild(supRotOpt);
+    }
+  }
+
+  // Set preset if it matches a task name or supervisor
+  var foundPreset = false;
+  for (var j = 0; j < select.options.length; j++) {
+    if (select.options[j].value === src) {
+      select.selectedIndex = j;
+      foundPreset = true;
+      break;
+    }
+  }
+  if (!foundPreset && lastStatus.length > 0) {
+    // Default to supervisor
+    for (var k = 0; k < select.options.length; k++) {
+      if (select.options[k].value === 'supervisor') {
+        select.selectedIndex = k;
+        break;
+      }
+    }
+  }
+
+  $('log-tail').value = '200';
+  $('log-follow').checked = false;
+
+  // Stop any existing follow timer
+  stopLogFollow();
+  doLogRefresh();
+}
+
+function closeLogDrawer() {
+  $('log-overlay').className = 'overlay';
+  stopLogFollow();
+}
+
+function stopLogFollow() {
+  if (logFollowTimer !== null) {
+    clearTimeout(logFollowTimer);
+    logFollowTimer = null;
+  }
+}
+
+function buildLogUrl(source, tail) {
+  // source may be "name#rot" (e.g. "crasher#1") — split on '#' to extract rotation
+  var parts = source.split('#');
+  var name = parts[0];
+  var rot = parts.length > 1 ? parseInt(parts[1], 10) : 0;
+  var url = '/api/logs/' + encodeURIComponent(name) + '?tail=' + tail;
+  if (rot > 0) url += '&rot=' + rot;
+  return url;
+}
+
+function doLogRefresh() {
+  var source = $('log-source').value;
+  var tailVal = parseInt($('log-tail').value, 10);
+  if (isNaN(tailVal) || tailVal < 1) tailVal = 1;
+  if (tailVal > 2000) tailVal = 2000;
+  $('log-tail').value = tailVal;
+
+  var url = buildLogUrl(source, tailVal);
+  api(url).then(function(body) {
+    var data = body.data || {};
+    var preEl = $('log-content');
+    while (preEl.firstChild) preEl.removeChild(preEl.firstChild);
+
+    if (!data.exists) {
+      var muted = document.createElement('span');
+      muted.className = 'muted';
+      muted.textContent = 'no log file yet';
+      preEl.appendChild(muted);
+      return;
+    }
+
+    // If truncated, prepend note
+    if (data.truncated) {
+      var note = document.createElement('div');
+      note.className = 'muted';
+      note.textContent = '(older lines truncated — showing last ' + (data.lines ? data.lines.length : 0) + ')';
+      preEl.appendChild(note);
+    }
+
+    // Append lines
+    if (data.lines && data.lines.length > 0) {
+      var textNode = document.createTextNode(data.lines.join('\n'));
+      preEl.appendChild(textNode);
+    }
+
+    // Auto-scroll if following
+    if ($('log-follow').checked) {
+      preEl.scrollTop = preEl.scrollHeight;
+      startLogFollow();
+    }
+  }).catch(function() {});
+}
+
+function startLogFollow() {
+  stopLogFollow();
+  logFollowTimer = setTimeout(function() {
+    doLogRefresh(); // which calls startLogFollow again if follow is checked
+  }, 2000);
+}
+
+// Toggle follow timer on checkbox change
+$('log-follow').addEventListener('change', function() {
+  if (this.checked) {
+    startLogFollow();
+  } else {
+    stopLogFollow();
+  }
+});
+
+// Refresh log content when source is changed
+$('log-source').addEventListener('change', function() {
+  doLogRefresh();
+});
+
+/* ── visibility / polling loop ────────────────────────────────── */
+function poll() {
+  if (!document.hidden) {
+    fetchStatus().catch(function() {});
+  }
+  setTimeout(poll, 2000);
+}
+
+document.addEventListener('visibilitychange', function() {
+  if (!document.hidden) {
+    fetchStatus().catch(function() {});
+  }
+});
+
+/* ── init ─────────────────────────────────────────────────────── */
+fetchMeta().then(function() { poll(); }).catch(function() { poll(); });
+
+// True 1-second ticker: countdowns + uptimes in-place (no re-render)
+setInterval(function(){
+  updateCountdowns(lastStatus);
+  updateUptimes(lastStatus);
+}, 1000);
+</script>
+</body>
+</html>

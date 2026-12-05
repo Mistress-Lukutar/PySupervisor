@@ -28,7 +28,9 @@ Smoke test (console mode, no service):
 ```
 
 `testdata/smoke.toml`: `crasher` shows backoff → cooldown, `healthy` stays running;
-logs in `testdata/smoke_logs/`. Kill the console with `taskkill //F //IM supervisor.exe`.
+logs in `testdata/smoke_logs/`. The web dashboard is available while the smoke console
+runs at http://127.0.0.1:8494. Kill the console with
+`taskkill //F //IM supervisor.exe`.
 
 Validate a config without starting anything: `./bin/supervisor.exe check -config <path>`
 (TOML parse + defaults + task path existence; exit code 1 on problems).
@@ -45,13 +47,18 @@ iterate while the service is up, and swap the binary at a service restart.
 - `internal/proc` — CreateProcess + per-task Job Object (kill-on-close), pipe drains,
   task → command line (py/bat/vbs/exe dispatch).
 - `internal/logw` — size-capped rotating writer (mutex-safe, idempotent Close).
-- `internal/api` — loopback admin HTTP API; `Backend` interface.
+- `internal/api` — loopback admin HTTP API; `Backend` interface. Imports `core`,
+  `config` and `webui`.
 - `internal/runtime` — Boot orchestration: config → single-instance mutex → core → API →
-  auto-reload ticker; implements api.Backend.
+  auto-reload ticker; implements api.Backend. Imports `api`, `config`, `core`, `version`.
+- `internal/webui` — embedded single-file dashboard served at `GET /{$}`; imports
+  nothing but stdlib (`embed`, `net/http`).
+- `internal/version` — shared version string (`const Version`).
 - `internal/winsvc` — svc.Handler, install/uninstall, SCM recovery actions.
 
-Imports flow: `cmd → runtime/winsvc → core/api/config/proc/logw`; `api` imports `core`.
-No cycles: Boot lives in `runtime`, not `core`, for exactly this reason.
+Imports flow: `cmd → runtime/winsvc → core/api/config/proc/logw/webui/version`;
+`api` imports `core`, `config` and `webui`. No cycles: Boot lives in `runtime`, not
+`core`, for exactly this reason.
 
 ## Critical behaviors (do not break)
 
@@ -64,6 +71,10 @@ No cycles: Boot lives in `runtime`, not `core`, for exactly this reason.
 - Every request() must be answered via its buffered `done` channel or aborted by ctx.
 - Stale exit reports are filtered by `rep.proc == r.current`; stop of a running task
   relies on the exit report to flip state to stopped.
+- API config edits go through `config.ApplyEdit` (write temp file → `config.Load`
+  validate → atomic rename) followed by an explicit `Reload`; the single-instance mutex
+  name is pinned by a unit test (`internal/runtime/runtime_test.go`) because a "cosmetic"
+  rename would break mixed-version mutual exclusion.
 
 ## Windows gotchas
 
@@ -101,4 +112,6 @@ pause; uptime ≥ `stable_after_sec` resets the counter; `restart_delay_sec` bas
 optional `restart_backoff_mult` (1 = fixed) capped by `restart_max_delay_sec`.
 `[supervisor]` settings (log_dir, api_addr) apply only after a service restart; task
 sections hot-reload every `reload_interval_sec` (added → start, removed → stop,
-changed → restart). Roadmap and MVP limitations: README.md → "MVP limitations".
+changed → restart). The admin API can add/update/remove tasks and toggle `enabled`
+(targeted edits preserving comments outside the affected block; see
+`internal/config/edit.go`). Roadmap and MVP limitations: README.md → "MVP limitations".
