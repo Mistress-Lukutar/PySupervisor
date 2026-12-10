@@ -2,7 +2,7 @@
 // Brief:   TOML configuration model, loading and validation.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.1
 
 package config
 
@@ -52,6 +52,7 @@ type Task struct {
 	Cwd           string        // working directory ("" = directory of Path)
 	Interpreter   string        // python.exe for .py tasks ("" = auto-detect)
 	Enabled       bool          // false = keep configured but stay stopped
+	StartDelay    time.Duration // delay before the first launch after supervisor start; 0 = immediate
 	RestartDelay  time.Duration // base delay before restarting a crashed task
 	BackoffMult   float64       // delay multiplier per consecutive crash, 1 = fixed
 	BackoffMax    time.Duration // cap for the grown delay
@@ -78,10 +79,10 @@ func (t *Task) Equal(o *Task) bool {
 		t.Interpreter != o.Interpreter || t.Enabled != o.Enabled {
 		return false
 	}
-	if t.RestartDelay != o.RestartDelay || t.BackoffMult != o.BackoffMult ||
-		t.BackoffMax != o.BackoffMax || t.MaxRestarts != o.MaxRestarts ||
-		t.RestartWindow != o.RestartWindow || t.StableAfter != o.StableAfter ||
-		t.Cooldown != o.Cooldown {
+	if t.StartDelay != o.StartDelay || t.RestartDelay != o.RestartDelay ||
+		t.BackoffMult != o.BackoffMult || t.BackoffMax != o.BackoffMax ||
+		t.MaxRestarts != o.MaxRestarts || t.RestartWindow != o.RestartWindow ||
+		t.StableAfter != o.StableAfter || t.Cooldown != o.Cooldown {
 		return false
 	}
 	if len(t.Args) != len(o.Args) {
@@ -135,6 +136,7 @@ type rawTask struct {
 	Cwd              string   `toml:"cwd"`
 	Interpreter      string   `toml:"interpreter"`
 	Enabled          *bool    `toml:"enabled"`
+	StartDelaySec    *float64 `toml:"start_delay_sec"`
 	RestartDelaySec  *float64 `toml:"restart_delay_sec"`
 	BackoffMult      *float64 `toml:"restart_backoff_mult"`
 	BackoffMaxSec    *float64 `toml:"restart_max_delay_sec"`
@@ -252,6 +254,10 @@ func buildTask(rt *rawTask) (*Task, error) {
 		return fmt.Errorf("task %q: %w", name, err)
 	}
 
+	startDelay, err := sec(rt.StartDelaySec, 0, "start_delay_sec")
+	if err != nil {
+		return nil, wrap(err)
+	}
 	delay, err := sec(rt.RestartDelaySec, DefaultRestartDelay, "restart_delay_sec")
 	if err != nil {
 		return nil, wrap(err)
@@ -314,6 +320,7 @@ func buildTask(rt *rawTask) (*Task, error) {
 		Cwd:           rt.Cwd,
 		Interpreter:   rt.Interpreter,
 		Enabled:       enabled,
+		StartDelay:    startDelay,
 		RestartDelay:  delay,
 		BackoffMult:   mult,
 		BackoffMax:    maxDelay,

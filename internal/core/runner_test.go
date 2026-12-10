@@ -2,7 +2,7 @@
 // Brief:   Integration test: runner restarts crashes and hits cooldown.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.1
 
 package core
 
@@ -144,6 +144,86 @@ func TestRunnerManualStopStayParked(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	waitState(t, r, StateRunning, 10*time.Second)
+}
+
+// TestRunnerStartDelay verifies the delayed first start: the runner waits in
+// StateDelayed until the delay elapses and then launches; an explicit start
+// skips the remaining wait; a stop during the wait parks without launching.
+func TestRunnerStartDelay(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("integration test requires Windows")
+	}
+	healthy, err := filepath.Abs(filepath.Join("..", "..", "testdata", "healthy.bat"))
+	if err != nil {
+		t.Fatalf("resolve healthy path: %v", err)
+	}
+
+	// newRunner builds a runner with its own temp task log; the log is
+	// closed at cleanup (Close is idempotent, dumpLogOnFailure may close it
+	// earlier on failure).
+	newRunner := func(name string, startDelay time.Duration) (*Runner, *logw.Rotator, string) {
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, name+".log")
+		rlog, err := logw.New(logPath, 1<<20, 1)
+		if err != nil {
+			t.Fatalf("open task log: %v", err)
+		}
+		t.Cleanup(func() { _ = rlog.Close() })
+		dumpLogOnFailure(t, rlog, logPath)
+		task := config.Task{
+			Name:          name,
+			Path:          healthy,
+			Enabled:       true,
+			StartDelay:    startDelay,
+			RestartDelay:  100 * time.Millisecond,
+			MaxRestarts:   0, // unlimited: keep-alive semantics
+			RestartWindow: time.Minute,
+			StableAfter:   time.Minute,
+			Cooldown:      time.Minute,
+		}
+		return NewRunner(task, rlog), rlog, logPath
+	}
+
+	// 1) The delay holds the launch, then the timer fires and it starts.
+	r1, _, _ := newRunner("test-delay-start", 300*time.Millisecond)
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	go r1.Loop(ctx1)
+
+	waitState(t, r1, StateDelayed, 5*time.Second)
+	if st := r1.Snapshot(); st.NextRestartAt == nil {
+		t.Fatal("expected NextRestartAt to be set while delayed")
+	}
+	waitState(t, r1, StateRunning, 5*time.Second)
+
+	// 2) An explicit start skips the remaining delay.
+	r2, _, _ := newRunner("test-delay-skip", 10*time.Second)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	go r2.Loop(ctx2)
+
+	waitState(t, r2, StateDelayed, 5*time.Second)
+	if err := r2.request(cmdStart); err != nil {
+		t.Fatalf("start during delay: %v", err)
+	}
+	waitState(t, r2, StateRunning, 5*time.Second)
+
+	// 3) A stop during the delay parks the task without launching.
+	r3, _, _ := newRunner("test-delay-stop", 400*time.Millisecond)
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	defer cancel3()
+	go r3.Loop(ctx3)
+
+	waitState(t, r3, StateDelayed, 5*time.Second)
+	if err := r3.request(cmdStop); err != nil {
+		t.Fatalf("stop during delay: %v", err)
+	}
+	waitState(t, r3, StateStopped, 5*time.Second)
+	// The original delay deadline passes: the task must stay parked.
+	time.Sleep(600 * time.Millisecond)
+	if st := r3.Snapshot(); st.State != StateStopped {
+		t.Fatalf("stopped task launched after the delay elapsed: %s", st.State)
+	}
 }
 
 // waitState polls until the runner reaches the wanted state.

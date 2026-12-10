@@ -31,6 +31,10 @@ log_file_keep = 3
 #                       (default: <cwd>/.venv/Scripts/python.exe, then
 #                       <cwd>/venv/..., else "python.exe" from PATH)
 # enabled               false = keep the entry but stay stopped (default true)
+# start_delay_sec       delay before the first launch after supervisor start;
+#                       for apps that need the network (etc.) right after
+#                       boot. An explicit start/restart skips the remaining
+#                       wait; later crash restarts ignore it (default 0)
 # restart_delay_sec     base delay before restarting a crashed task (default 5)
 # restart_backoff_mult  delay multiplier per consecutive crash; 1 = fixed delay
 #                       (default 1)
@@ -61,6 +65,8 @@ name = "my-py-app"
 path = 'C:\_Source\_Python\my_app\main.py'
 cwd = 'C:\_Source\_Python\my_app'
 # interpreter = 'C:\_Source\_Python\my_app\.venv\Scripts\python.exe'
+# Example: launch 5 minutes after supervisor start (network not ready at boot).
+# start_delay_sec = 300
 
 [[task]]
 name = "rdp"

@@ -16,6 +16,7 @@
   --running:   #2ea043;
   --stopped:   #6e7681;
   --backoff:   #d29922;
+  --delayed:   #58a6ff;
   --cooldown:  #f85149;
   --disabled:  #a371f7;
   --danger:    #f85149;
@@ -53,6 +54,7 @@ tr:hover td { background:rgba(255,255,255,.03); }
 .state-badge.running   { background:var(--running); }
 .state-badge.stopped   { background:var(--stopped); }
 .state-badge.backoff   { background:var(--backoff); }
+.state-badge.delayed   { background:var(--delayed); }
 .state-badge.cooldown  { background:var(--cooldown); }
 .state-badge.disabled  { background:var(--disabled); color:#fff; }
 .stopping-label { font-size:10px; color:var(--muted); margin-left:6px; animation:pulse 1.2s infinite; }
@@ -151,6 +153,7 @@ footer { padding:10px 16px; color:var(--muted); font-size:11px; border-top:1px s
     <div class="form-row"><label>Cwd</label><input type="text" id="ed-cwd"></div>
     <div class="form-row"><label>Interpreter</label><input type="text" id="ed-interpreter"></div>
     <div class="form-row"><label>Enabled</label><input type="checkbox" id="ed-enabled" checked></div>
+    <div class="form-row"><label>Start delay (sec)</label><input type="number" id="ed-start-delay" placeholder="0" title="Delay before the first launch after supervisor start; explicit start/restart skips the wait"></div>
     <div class="form-row"><label>Restart delay (sec)</label><input type="number" id="ed-restart-delay" placeholder="5"></div>
     <div class="form-row"><label>Backoff mult</label><input type="number" step="0.1" id="ed-backoff-mult" placeholder="1"></div>
     <div class="form-row"><label>Max delay (sec)</label><input type="number" id="ed-max-delay" placeholder="60"></div>
@@ -405,8 +408,8 @@ function renderTable(statuses) {
       tdState.appendChild(sl);
     }
 
-    // Countdown for backoff/cooldown
-    if ((st.state === 'backoff' || st.state === 'cooldown') && st.next_restart_at) {
+    // Countdown for delayed (first start) and backoff/cooldown (restart)
+    if ((st.state === 'backoff' || st.state === 'cooldown' || st.state === 'delayed') && st.next_restart_at) {
       var cd = document.createElement('span');
       cd.className = 'countdown';
       cd.id = 'cd-' + st.name;
@@ -538,12 +541,12 @@ function updateCountdowns(statuses) {
   var now = Date.now();
   for (var i = 0; i < statuses.length; i++) {
     var st = statuses[i];
-    if ((st.state === 'backoff' || st.state === 'cooldown') && st.next_restart_at) {
+    if ((st.state === 'backoff' || st.state === 'cooldown' || st.state === 'delayed') && st.next_restart_at) {
       var target = new Date(st.next_restart_at).getTime();
       var remaining = Math.ceil((target - now) / 1000);
       if (remaining < 0) remaining = 0;
       var el = countdowns[st.name];
-      if (el) el.textContent = 'restart in ' + remaining + 's';
+      if (el) el.textContent = (st.state === 'delayed' ? 'start in ' : 'restart in ') + remaining + 's';
     }
   }
 }
@@ -598,7 +601,7 @@ function closeEditor() {
 
 function clearEditorForm() {
   var ids = ['ed-name','ed-path','ed-cwd','ed-interpreter',
-             'ed-restart-delay','ed-backoff-mult','ed-max-delay',
+             'ed-start-delay','ed-restart-delay','ed-backoff-mult','ed-max-delay',
              'ed-max-restarts','ed-restart-window','ed-stable-after','ed-cooldown'];
   for (var i = 0; i < ids.length; i++) {
     var el = $(ids[i]);
@@ -609,6 +612,7 @@ function clearEditorForm() {
 
   // Prefill number fields with config defaults for add mode
   var defaults = {
+    'ed-start-delay': 0,
     'ed-restart-delay': 5,
     'ed-backoff-mult': 1,
     'ed-max-delay': 60,
@@ -632,6 +636,7 @@ function populateEditorForm(task) {
   $('ed-enabled').checked = !!task.enabled;
 
   var numIds = [
+    ['ed-start-delay', 'start_delay_sec'],
     ['ed-restart-delay', 'restart_delay_sec'],
     ['ed-backoff-mult', 'restart_backoff_mult'],
     ['ed-max-delay', 'restart_max_delay_sec'],
@@ -658,6 +663,7 @@ function doSaveTask() {
 
   // Parse and validate number fields
   var numFields = [
+    ['ed-start-delay', 'start_delay_sec'],
     ['ed-restart-delay', 'restart_delay_sec'],
     ['ed-backoff-mult', 'restart_backoff_mult'],
     ['ed-max-delay', 'restart_max_delay_sec'],

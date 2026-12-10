@@ -2,7 +2,7 @@
 // Brief:   Unit tests for line-targeted TOML config editing.
 // Author:  Mistress-Lukutar
 // Date:    2026-12-05
-// Version: v0.1.1
+// Version: v0.1.2
 
 package config
 
@@ -281,6 +281,76 @@ path = "C:\\run.bat"
 	}
 	if !strings.Contains(out, "enabled = false") {
 		t.Fatalf("enabled=false not found:\n%s", out)
+	}
+}
+
+// TestInsertTask_StartDelay verifies that a non-zero start delay is rendered
+// into the block, zero is omitted, and the value survives a Load round-trip.
+func TestInsertTask_StartDelay(t *testing.T) {
+	base := `[supervisor]
+
+[[task]]
+name = "crasher"
+path = "C:\\run.bat"
+`
+	task := &Task{
+		Name:          "delayed",
+		Path:          "C:\\app.py",
+		Enabled:       true,
+		StartDelay:    5 * time.Minute,
+		RestartDelay:  5 * time.Second,
+		BackoffMult:   1.0,
+		BackoffMax:    60 * time.Second,
+		MaxRestarts:   5,
+		RestartWindow: 5 * time.Minute,
+		StableAfter:   time.Minute,
+		Cooldown:      10 * time.Minute,
+	}
+
+	// hasStartDelayKey reports whether a rendered key line starts with
+	// start_delay_sec (a plain Contains would also match restart_delay_sec).
+	hasStartDelayKey := func(text string) bool {
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "start_delay_sec") {
+				return true
+			}
+		}
+		return false
+	}
+
+	out, err := InsertTask(base, task)
+	if err != nil {
+		t.Fatalf("InsertTask: %v", err)
+	}
+	if !hasStartDelayKey(out) {
+		t.Fatalf("start_delay_sec not rendered:\n%s", out)
+	}
+
+	// Round-trip through Load.
+	tmpPath := filepath.Join(t.TempDir(), "supervisor.toml")
+	if err := os.WriteFile(tmpPath, []byte(out), 0o644); err != nil {
+		t.Fatalf("write temp: %v", err)
+	}
+	cfg, err := Load(tmpPath)
+	if err != nil {
+		t.Fatalf("Load round-trip: %v", err)
+	}
+	got := cfg.Task("delayed")
+	if got == nil {
+		t.Fatalf("delayed task not found in loaded config")
+	}
+	if got.StartDelay != 5*time.Minute {
+		t.Fatalf("start delay = %v, want %v", got.StartDelay, 5*time.Minute)
+	}
+
+	// Zero delay must not render the key (keeps default blocks clean).
+	task.StartDelay = 0
+	out2, err := InsertTask(base, task)
+	if err != nil {
+		t.Fatalf("InsertTask zero delay: %v", err)
+	}
+	if hasStartDelayKey(out2) {
+		t.Fatalf("start_delay_sec rendered for zero delay:\n%s", out2)
 	}
 }
 

@@ -2,7 +2,7 @@
 // Brief:   Line-targeted TOML config editor for task blocks.
 // Author:  Mistress-Lukutar
 // Date:    2026-12-05
-// Version: v0.1.2
+// Version: v0.1.3
 
 package config
 
@@ -367,6 +367,11 @@ func renderBlock(t *Task, eol string) string {
 	}
 
 	b.WriteString(fmt.Sprintf("enabled = %s%s", enabledValue(t.Enabled), eol))
+
+	// Omitted at the default: the key only appears when a delay is set.
+	if t.StartDelay > 0 {
+		b.WriteString(fmt.Sprintf("start_delay_sec = %s%s", formatSeconds(t.StartDelay.Seconds()), eol))
+	}
 
 	b.WriteString(fmt.Sprintf("restart_delay_sec = %s%s", formatSeconds(t.RestartDelay.Seconds()), eol))
 

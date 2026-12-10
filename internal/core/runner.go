@@ -2,7 +2,7 @@
 // Brief:   Per-task supervision state machine (one goroutine per task).
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.2
+// Version: v0.1.3
 
 package core
 
@@ -23,6 +23,7 @@ type State string
 const (
 	StateStopped  State = "stopped" // parked: user-stopped or never started
 	StateRunning  State = "running"
+	StateDelayed  State = "delayed"  // waiting out start_delay_sec before the first launch
 	StateBackoff  State = "backoff"  // waiting for the restart delay
 	StateCooldown State = "cooldown" // crash loop detected, long pause
 	StateDisabled State = "disabled" // configured with enabled = false
@@ -60,7 +61,8 @@ type AppStatus struct {
 	LastExit  *uint32    `json:"last_exit_code,omitempty"`
 	LastError string     `json:"last_error,omitempty"`
 	Attempt   int        `json:"consecutive_crashes"`
-	// NextRestartAt is the scheduled restart time when in backoff or cooldown; nil otherwise.
+	// NextRestartAt is the scheduled time while in backoff or cooldown, or
+	// the scheduled first-start time while in delayed; nil otherwise.
 	NextRestartAt *time.Time `json:"next_restart_at,omitempty"`
 	// Stopping indicates a user-initiated stop is in flight.
 	Stopping bool `json:"stopping,omitempty"`
@@ -152,7 +154,8 @@ func (r *Runner) Snapshot() AppStatus {
 		st.UptimeSec = time.Since(t).Seconds()
 	}
 	st.Stopping = r.userStop
-	if (r.state == StateBackoff || r.state == StateCooldown) && !r.nextRestart.IsZero() {
+	if (r.state == StateBackoff || r.state == StateCooldown || r.state == StateDelayed) &&
+		!r.nextRestart.IsZero() {
 		t := r.nextRestart
 		st.NextRestartAt = &t
 	}
@@ -197,13 +200,25 @@ func (r *Runner) Loop(parent context.Context) {
 		<-timer.C
 	}
 
-	if r.task.Enabled {
+	if !r.task.Enabled {
+		r.setState(StateDisabled)
+	} else if d := r.task.StartDelay; d > 0 {
+		// Defer the first launch (at boot the network and other services may
+		// not be ready yet). An explicit start/restart skips the remaining
+		// wait; the delay never applies again within this runner lifetime.
+		next := time.Now().Add(d)
+		r.setState(StateDelayed)
+		r.mu.Lock()
+		r.nextRestart = next
+		r.mu.Unlock()
+		stopTimer(timer)
+		timer.Reset(d)
+		r.eventf("first start delayed by %s", d)
+	} else {
 		// Initial launch; failures schedule retry attempts like any crash.
 		if err := r.launch(); err != nil {
 			r.failLaunch(timer, err)
 		}
-	} else {
-		r.setState(StateDisabled)
 	}
 
 	for {
@@ -218,6 +233,19 @@ func (r *Runner) Loop(parent context.Context) {
 				r.handleCmd(c, timer)
 			case rep := <-r.exitCh:
 				r.handleExit(rep, timer)
+			}
+		case StateDelayed:
+			select {
+			case <-ctx.Done():
+				return
+			case c := <-r.cmdCh:
+				r.handleDelayedCmd(c, timer)
+			case <-timer.C:
+				// Delay elapsed: launch for the first time. Later restarts
+				// follow the normal backoff policy, not the start delay.
+				if err := r.launch(); err != nil {
+					r.failLaunch(timer, err)
+				}
 			}
 		case StateBackoff, StateCooldown:
 			select {
@@ -293,6 +321,31 @@ func (r *Runner) handleCmd(c runnerCmd, timer *time.Timer) {
 			respond(c.done, fmt.Errorf("task %q is disabled in the config", r.task.Name))
 			return
 		}
+		err := r.launch()
+		if err != nil {
+			r.failLaunch(timer, err)
+		}
+		respond(c.done, err)
+	default:
+		respond(c.done, nil)
+	}
+}
+
+// handleDelayedCmd answers commands received while the first launch is still
+// waiting out the start delay. Stop parks the task without launching; an
+// explicit start or restart skips the remaining wait and launches now.
+func (r *Runner) handleDelayedCmd(c runnerCmd, timer *time.Timer) {
+	switch c.kind {
+	case cmdStop:
+		stopTimer(timer)
+		r.userStop = false
+		r.park()
+		respond(c.done, nil)
+	case cmdStart, cmdRestart:
+		// User-driven: honor the request immediately.
+		stopTimer(timer)
+		r.resetCrashState()
+		r.clearUserStop()
 		err := r.launch()
 		if err != nil {
 			r.failLaunch(timer, err)

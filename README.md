@@ -114,7 +114,8 @@ unless you understand the implications.
 ## Config reference
 
 See `supervisor.example.toml` — it documents every field. Task states:
-`running`, `backoff`, `cooldown`, `stopped` (parked by user),
+`running`, `delayed` (waiting out `start_delay_sec` before the first launch),
+`backoff`, `cooldown`, `stopped` (parked by user),
 `disabled` (`enabled = false`).
 
 ## MVP limitations (planned work)

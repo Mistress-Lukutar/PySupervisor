@@ -2,7 +2,7 @@
 // Brief:   Task-configuration DTO, converters and HTTP handlers.
 // Author:  Mistress-Lukutar
 // Date:    2026-12-05
-// Version: v0.1.0
+// Version: v0.1.1
 
 package api
 
@@ -24,6 +24,7 @@ type TaskConfig struct {
 	Cwd              string   `json:"cwd,omitempty"`
 	Interpreter      string   `json:"interpreter,omitempty"`
 	Enabled          bool     `json:"enabled"`
+	StartDelaySec    float64  `json:"start_delay_sec"`
 	RestartDelaySec  float64  `json:"restart_delay_sec"`
 	BackoffMult      float64  `json:"restart_backoff_mult"`
 	BackoffMaxSec    float64  `json:"restart_max_delay_sec"`
@@ -43,6 +44,7 @@ func newTaskConfig(t *config.Task) TaskConfig {
 		Cwd:              t.Cwd,
 		Interpreter:      t.Interpreter,
 		Enabled:          t.Enabled,
+		StartDelaySec:    t.StartDelay.Seconds(),
 		RestartDelaySec:  t.RestartDelay.Seconds(),
 		BackoffMult:      t.BackoffMult,
 		BackoffMaxSec:    t.BackoffMax.Seconds(),
@@ -67,6 +69,7 @@ func (c TaskConfig) toConfigTask() config.Task {
 		Cwd:           c.Cwd,
 		Interpreter:   c.Interpreter,
 		Enabled:       c.Enabled,
+		StartDelay:    time.Duration(c.StartDelaySec * float64(time.Second)),
 		RestartDelay:  time.Duration(c.RestartDelaySec * float64(time.Second)),
 		BackoffMult:   c.BackoffMult,
 		BackoffMax:    time.Duration(c.BackoffMaxSec * float64(time.Second)),

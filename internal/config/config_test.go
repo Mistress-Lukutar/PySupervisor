@@ -2,7 +2,7 @@
 // Brief:   Unit tests for TOML configuration loading and validation.
 // Author:  Mistress-Lukutar
 // Date:    2026-11-30
-// Version: v0.1.0
+// Version: v0.1.1
 
 package config
 
@@ -148,6 +148,12 @@ name = "app"
 path = "x.bat"
 restart_delay_sec = -1
 `,
+		"negative start delay": `
+[[task]]
+name = "app"
+path = "x.bat"
+start_delay_sec = -1
+`,
 		"backoff below 1": `
 [[task]]
 name = "app"
@@ -178,5 +184,34 @@ func TestTaskEqual(t *testing.T) {
 	}
 	if a.Equal(changed) {
 		t.Fatalf("changed task reported as equal")
+	}
+	delayChanged := &Task{Name: "x", Path: "p", Args: []string{"1"}, StartDelay: time.Second}
+	if a.Equal(delayChanged) {
+		t.Fatalf("task with a different start delay reported as equal")
+	}
+}
+
+// TestLoadStartDelay verifies start_delay_sec: omitted means zero (immediate
+// start), a value is converted to a duration.
+func TestLoadStartDelay(t *testing.T) {
+	path := writeTemp(t, `
+[[task]]
+name = "instant"
+path = "C:\\x\\run.bat"
+
+[[task]]
+name = "delayed"
+path = "C:\\x\\run.bat"
+start_delay_sec = 300
+`)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Task("instant").StartDelay; got != 0 {
+		t.Fatalf("default start delay = %v, want 0", got)
+	}
+	if got := cfg.Task("delayed").StartDelay; got != 5*time.Minute {
+		t.Fatalf("start delay = %v, want %v", got, 5*time.Minute)
 	}
 }
